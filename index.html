@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Nassau Golf</title>
+    <style>
+        :root { color-scheme: light; }
+        html { -webkit-text-size-adjust: 100%; }
+        body {
+          font-family: -apple-system, system-ui, sans-serif;
+          padding: 12px;
+          background: #f5f5f5;
+          margin: 0;
+        }
+        h2 { margin: 8px 0 12px; }
+        .card {
+          background: white;
+          padding: 12px;
+          margin: 10px 0;
+          border-radius: 12px;
+          box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+        }
+        h3 { margin: 0 0 10px; }
+
+        /* iPhone fixes: prevent input zoom + improve tap targets */
+        input, select, button { font-size: 16px; }
+        input, select {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 10px;
+          margin: 6px 0;
+          border-radius: 10px;
+          border: 1px solid #ddd;
+          background: #fff;
+        }
+
+        button {
+          width: 100%;
+          padding: 12px;
+          margin-top: 10px;
+          border-radius: 10px;
+          border: none;
+          background: #007AFF;
+          color: white;
+          font-weight: 600;
+          -webkit-tap-highlight-color: transparent;
+        }
+        button:active { transform: scale(0.99); }
+
+        .label { font-size: 13px; color: #555; margin-top: 6px; }
+        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+        .row { display: flex; gap: 10px; align-items: center; }
+        .row > * { flex: 1; }
+
+        .big { font-size: 18px; font-weight: 700; }
+        .muted { color: #666; font-size: 13px; }
+
+        /* Sticky action area makes Submit easy on iPhone */
+        .actions {
+          position: sticky;
+          bottom: 10px;
+          padding-bottom: env(safe-area-inset-bottom);
+          background: rgba(245,245,245,0.85);
+          backdrop-filter: blur(8px);
+          border-radius: 12px;
+          margin-top: 10px;
+        }
+
+        .pill {
+          display:inline-block;
+          padding: 6px 10px;
+          background: #f1f1f1;
+          border-radius: 999px;
+          font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+
+<h2>🏌️ Nassau Golf</h2>
+
+<div class="card">
+    <h3>Players</h3>
+    <div id="players"></div>
+    <div class="muted">Tip: edit names first (teams update from names only).</div>
+</div>
+
+<div class="card">
+    <h3>Teams</h3>
+    <div class="grid2">
+        <div>
+            <div class="label">Team 1</div>
+            <select id="t1p1"></select>
+            <select id="t1p2"></select>
+        </div>
+        <div>
+            <div class="label">Team 2</div>
+            <select id="t2p1"></select>
+            <select id="t2p2"></select>
+        </div>
+    </div>
+    <div class="muted">Try to avoid duplicates (same player on both teams).</div>
+</div>
+
+<div class="card">
+    <h3>Bets ($)</h3>
+    <div class="grid3">
+        <div>
+            <div class="label">Front</div>
+            <input id="frontBet" value="10" type="number" inputmode="numeric" min="0" step="1">
+        </div>
+        <div>
+            <div class="label">Back</div>
+            <input id="backBet" value="10" type="number" inputmode="numeric" min="0" step="1">
+        </div>
+        <div>
+            <div class="label">Overall</div>
+            <input id="overallBet" value="10" type="number" inputmode="numeric" min="0" step="1">
+        </div>
+    </div>
+
+    <div class="grid3">
+        <div>
+            <div class="label">Press</div>
+            <input id="pressBet" value="10" type="number" inputmode="numeric" min="0" step="1">
+        </div>
+        <div>
+            <div class="label">Individual</div>
+            <input id="indBet" value="5" type="number" inputmode="numeric" min="0" step="1">
+        </div>
+        <div>
+            <div class="label">Press Trigger</div>
+            <input id="pressTrigger" value="2" type="number" inputmode="numeric" min="1" step="1">
+        </div>
+    </div>
+
+    <div class="muted">Handicap is applied as strokes-per-hole = round(hcp/18) (simple mode).</div>
+</div>
+
+<div class="card">
+    <h3>
+        Hole <span id="holeNum" class="pill">1</span>
+    </h3>
+
+    <div id="scores"></div>
+
+    <div class="actions">
+        <button id="submitBtn" onclick="submitHole()">Submit Hole</button>
+        <button id="undoBtn" onclick="undoHole()" style="background:#8E8E93; margin-top:8px;">Undo Last Hole</button>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Live Status</h3>
+    <div id="status"></div>
+</div>
+
+<div class="card">
+    <h3>💰 Settlement</h3>
+    <button onclick="calculateSettlement()">Calculate Settlement</button>
+    <div id="settlement"></div>
+</div>
+
+<script>
+    let hole = 1;
+
+    // players = array of objects: {name, hcp}
+    let players = [];
+
+    // Keep history for Undo
+    const history = [];
+
+    let matches = {
+      front: createMatch(),
+      back: createMatch(),
+      overall: createMatch()
+    };
+
+    let individualScore = 0;
+
+    function createMatch() {
+      return { score: 0, presses: [] };
+    }
+
+    function deepCopyState() {
+      return JSON.parse(JSON.stringify({ hole, players, matches, individualScore }));
+    }
+
+    function restoreState(state) {
+      hole = state.hole;
+      players = state.players;
+      matches = state.matches;
+      individualScore = state.individualScore;
+    }
+
+    const playerDiv = document.getElementById("players");
+    const scoreDiv = document.getElementById("scores");
+
+    // Build Players inputs
+    for (let i = 0; i < 4; i++) {
+      playerDiv.innerHTML += `
+        <div class="grid2" style="gap:10px; margin-bottom:8px;">
+          <div>
+            <div class="label">Player ${i+1} Name</div>
+            <input id="p${i}name" value="P${i+1}" autocomplete="off" autocapitalize="words">
+          </div>
+          <div>
+            <div class="label">Handicap</div>
+            <input id="p${i}hcp" value="10" type="number" inputmode="numeric" min="0" step="1">
+          </div>
+        </div>
+      `;
+    }
+
+    // Build Scores inputs
+    for (let i = 0; i < 4; i++) {
+      scoreDiv.innerHTML += `
+        <div style="margin-bottom:8px;">
+          <div class="label">Player ${i+1} Score</div>
+          <input id="p${i}score" type="number" inputmode="numeric" min="1" step="1" placeholder="Enter score">
+        </div>
+      `;
+    }
+
+    function getPlayersFromInputs() {
+      const arr = [];
+      for (let i = 0; i < 4; i++) {
+        const name = (document.getElementById(`p${i}name`).value || `P${i+1}`).trim();
+        const h = readInt(`p${i}hcp`);
+        arr.push({ name, hcp: h ?? 0 });
+      }
+      return arr;
+    }
+
+    function populateTeams() {
+      players = getPlayersFromInputs();
+
+      const ids = ["t1p1","t1p2","t2p1","t2p2"];
+      const prev = Object.fromEntries(ids.map(id => [id, document.getElementById(id).value]));
+
+      ids.forEach(id => {
+        const sel = document.getElementById(id);
+        sel.innerHTML = "";
+        players.forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p.name;
+          opt.textContent = p.name;
+          sel.appendChild(opt);
+        });
+        if (players.some(p => p.name === prev[id])) sel.value = prev[id];
+      });
+
+      enforceNoDuplicates();
+    }
+
+    function enforceNoDuplicates() {
+      // Not bulletproof, but helps: if same name appears multiple times, warn in status.
+      renderStatus();
+    }
+
+    // Only update teams when NAMES change (not every input)
+    for (let i = 0; i < 4; i++) {
+      document.getElementById(`p${i}name`).addEventListener("input", populateTeams);
+    }
+
+    // Also update internal players when handicap changes (but do NOT repopulate selects)
+    for (let i = 0; i < 4; i++) {
+      document.getElementById(`p${i}hcp`).addEventListener("input", () => {
+        players = getPlayersFromInputs();
+      });
+    }
+
+    // If team selections change, update status (so warnings can show)
+    ["t1p1","t1p2","t2p1","t2p2"].forEach(id => {
+      document.getElementById(id).addEventListener("change", renderStatus);
+    });
+
+    // Initialize
+    populateTeams();
+    renderStatus();
+
+    function readInt(id) {
+      const v = document.getElementById(id).value;
+      if (v === "" || v === null || v === undefined) return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.trunc(n) : null;
+    }
+
+    function perHoleStrokes(hcp) {
+      // Simple mode: round(hcp/18) strokes per hole
+      return Math.round((hcp || 0) / 18);
+    }
+
+    function submitHole() {
+      if (hole > 18) {
+        alert("Round complete (18 holes).");
+        return;
+      }
+
+      // Snapshot for Undo
+      history.push(deepCopyState());
+
+      // Read scores + current players/hcps
+      players = getPlayersFromInputs();
+
+      const scores = [];
+      for (let i = 0; i < 4; i++) {
+        const s = readInt(`p${i}score`);
+        if (s === null) {
+          alert("Enter a score for all 4 players before submitting.");
+          // rollback snapshot push
+          history.pop();
+          return;
+        }
+        scores.push(s);
+      }
+
+      const team1Names = [
+        document.getElementById("t1p1").value,
+        document.getElementById("t1p2").value
+      ];
+      const team2Names = [
+        document.getElementById("t2p1").value,
+        document.getElementById("t2p2").value
+      ];
+
+      // Basic duplicate detection
+      const allTeamNames = [...team1Names, ...team2Names];
+      const unique = new Set(allTeamNames);
+      if (unique.size !== 4) {
+        alert("Teams have duplicates (same player selected more than once). Fix team selections.");
+        history.pop();
+        return;
+      }
+
+      // Compute best-ball net for each team
+      const team1 = [];
+      const team2 = [];
+
+      players.forEach((p, i) => {
+        const net = scores[i] - perHoleStrokes(p.hcp);
+        if (team1Names.includes(p.name)) team1.push(net);
+        else if (team2Names.includes(p.name)) team2.push(net);
+      });
+
+      if (team1.length !== 2 || team2.length !== 2) {
+        alert("Team selection mismatch. Make sure each team has 2 different players.");
+        history.pop();
+        return;
+      }
+
+      const best1 = Math.min(...team1);
+      const best2 = Math.min(...team2);
+
+      let result = 0;
+      if (best1 < best2) result = 1;     // Team 1 wins hole
+      if (best2 < best1) result = -1;    // Team 2 wins hole
+
+      // Update matches
+      updateMatch(matches.overall, result);
+      if (hole <= 9) updateMatch(matches.front, result);
+      if (hole >= 10) updateMatch(matches.back, result);
+
+      // Individual (same as team hole result in your original; keeping behavior)
+      individualScore += result;
+
+      // Advance hole
+      hole++;
+      document.getElementById("holeNum").textContent = Math.min(hole, 18);
+
+      // Clear score inputs for next hole
+      for (let i = 0; i < 4; i++) document.getElementById(`p${i}score`).value = "";
+
+      // Disable submit after 18
+      if (hole > 18) {
+        document.getElementById("submitBtn").textContent = "Round Complete";
+        document.getElementById("submitBtn").disabled = true;
+        document.getElementById("submitBtn").style.background = "#8E8E93";
+      }
+
+      renderStatus();
+    }
+
+    function undoHole() {
+      const prev = history.pop();
+      if (!prev) {
+        alert("Nothing to undo.");
+        return;
+      }
+      restoreState(prev);
+
+      // Re-enable submit if needed
+      const btn = document.getElementById("submitBtn");
+      btn.disabled = false;
+      btn.textContent = "Submit Hole";
+      btn.style.background = "#007AFF";
+
+      document.getElementById("holeNum").textContent = Math.min(hole, 18);
+      renderStatus();
+    }
+
+    function updateMatch(match, result) {
+      match.score += result;
+
+      const trigger = readInt("pressTrigger") ?? 2;
+
+      // Start a new press when match is down/up by trigger.
+      // IMPORTANT: do NOT reset the main match score (keeps the "main" Nassau running).
+      if (Math.abs(match.score) >= trigger) {
+        match.presses.push({ score: 0 });
+        // Optional: if you want multiple presses over time, keep as-is.
+        // If you only want ONE active press at a time, you'd add logic here.
+      }
+
+      // Existing presses track hole results from their start point onward
+      match.presses.forEach(p => p.score += result);
+    }
+
+    function renderStatus() {
+      const ids = ["t1p1","t1p2","t2p1","t2p2"];
+      const teamNames = ids.map(id => document.getElementById(id).value);
+      const dupWarn = (new Set(teamNames).size !== 4) ? "⚠️ Duplicate player selected in teams" : "";
+
+      let html = `<div class="muted">${dupWarn}</div>`;
+      html += `<div style="margin:8px 0;"><span class="pill">Hole ${Math.min(hole,18)} / 18</span></div>`;
+
+      for (let key in matches) {
+        html += `<div><b>${key.toUpperCase()}</b>: Score ${matches[key].score} | Presses ${matches[key].presses.length}</div>`;
+      }
+      html += `<div style="margin-top:8px;"><b>Individual</b>: ${individualScore}</div>`;
+
+      document.getElementById("status").innerHTML = html;
+    }
+
+    function calculateSettlement() {
+      const frontBet = readInt("frontBet") ?? 0;
+      const backBet = readInt("backBet") ?? 0;
+      const overallBet = readInt("overallBet") ?? 0;
+      const pressBet = readInt("pressBet") ?? 0;
+      const indBet = readInt("indBet") ?? 0;
+
+      let totalTeam = 0;
+
+      totalTeam += matches.front.score * frontBet;
+      totalTeam += matches.back.score * backBet;
+      totalTeam += matches.overall.score * overallBet;
+
+      matches.front.presses.forEach(p => totalTeam += p.score * pressBet);
+      matches.back.presses.forEach(p => totalTeam += p.score * pressBet);
+      matches.overall.presses.forEach(p => totalTeam += p.score * pressBet);
+
+      const individualTotal = individualScore * indBet;
+
+      let resultHTML = "<div class='big'>";
+      if (totalTeam > 0) resultHTML += "Team 1 wins $" + totalTeam + "<br>";
+      if (totalTeam < 0) resultHTML += "Team 2 wins $" + Math.abs(totalTeam) + "<br>";
+      if (totalTeam === 0) resultHTML += "Team Match Push<br>";
+
+      if (individualTotal > 0) resultHTML += "Individual +$" + individualTotal + "<br>";
+      if (individualTotal < 0) resultHTML += "Individual -$" + Math.abs(individualTotal) + "<br>";
+      if (individualTotal === 0) resultHTML += "Individual Push<br>";
+
+      resultHTML += "</div>";
+
+      document.getElementById("settlement").innerHTML = resultHTML;
+    }
+</script>
+
+</body>
+</html>
